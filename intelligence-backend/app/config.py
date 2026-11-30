@@ -5,6 +5,9 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     openai_model: str = "gpt-4.1-mini"
     wechat_webhook: str = ""
+    intelligence_admin_token: str = ""
+    mcp_bearer_token: str = ""
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     poll_interval_seconds: int = 300
     demo_mode: bool = True
     rss_medium: str = ""

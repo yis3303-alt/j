@@ -19,3 +19,14 @@ class NewsItem(Base):
     impact_score: Mapped[int] = mapped_column(Integer, default=0)
     alert_level: Mapped[str] = mapped_column(String(20), default="digest")
     entitlement: Mapped[str] = mapped_column(String(30), default="metadata_only")
+
+class WeChatDelivery(Base):
+    __tablename__ = "wechat_deliveries"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    news_id: Mapped[int | None] = mapped_column(Integer, unique=True)
+    content: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(12), default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    error: Mapped[str] = mapped_column(String(100), default="")

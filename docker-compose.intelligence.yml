@@ -8,7 +8,15 @@ services:
     ports: ["127.0.0.1:8000:8000"]
     volumes: ["intel_data:/srv/data"]
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen(\"http://127.0.0.1:8000/health\")"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
   worker:
+    depends_on:
+      api:
+        condition: service_healthy
     build: ./intelligence-backend
     command: python -m app.worker
     env_file: ./intelligence-backend/.env
@@ -17,6 +25,9 @@ services:
     volumes: ["intel_data:/srv/data"]
     restart: unless-stopped
   mcp:
+    depends_on:
+      api:
+        condition: service_healthy
     build: ./intelligence-backend
     command: python -m app.mcp_server
     env_file: ./intelligence-backend/.env

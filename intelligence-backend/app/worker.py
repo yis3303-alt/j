@@ -3,10 +3,12 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from app.db import Base,engine
 from app.service import collect_once
 from app.config import settings
+from app.notifications import process_deliveries
 async def main():
     Base.metadata.create_all(bind=engine)
     scheduler=AsyncIOScheduler()
     scheduler.add_job(collect_once,"interval",seconds=max(60,settings.poll_interval_seconds),id="collect")
+    scheduler.add_job(process_deliveries, "interval", seconds=5, id="wechat")
     scheduler.start()
     await collect_once()
     while True: await asyncio.sleep(3600)

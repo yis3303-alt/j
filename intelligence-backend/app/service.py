@@ -1,29 +1,82 @@
-from sqlalchemy import select, desc
-from sqlalchemy.exc import IntegrityError
-from app.db import SessionLocal
-from app.models import NewsItem
-from app.providers import collect_all,provider_status
-from app.analyzer import enrich
-from app.notifications import send_wechat
+from datetime import timezone
 
-def serialize(x): return {"id":x.id,"publisher":x.publisher,"source_id":x.source_id,"title":x.title,"title_zh":x.title_zh,"summary_zh":x.summary_zh,"url":x.url,"published_at":x.published_at.isoformat(),"received_at":x.received_at.isoformat(),"topics":x.topics or [],"impact_score":x.impact_score,"alert_level":x.alert_level,"entitlement":x.entitlement}
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
+
+from app.analyzer import enrich
+from app.config import settings
+from app.db import SessionLocal
+from app.models import NewsItem, WeChatDelivery
+from app.providers import collect_all, provider_status
+from app.notifications import alert_content, process_deliveries
+
+
+def serialize(row):
+    data = {column.name: getattr(row, column.name) for column in NewsItem.__table__.columns}
+    for key in ("published_at", "received_at"):
+        data[key] = data[key].astimezone(timezone.utc).isoformat() if data[key].tzinfo else data[key].replace(tzinfo=timezone.utc).isoformat()
+    return data
+
+
+def active_news():
+    if settings.demo_mode:
+        return NewsItem.entitlement == "simulated"
+    return NewsItem.entitlement != "simulated"
+
+
+async def seed_demo():
+    if settings.demo_mode:
+        await collect_once()
+
+
 async def collect_once():
-    candidates=await collect_all(); added=[]
+    candidates = await collect_all()
+    inserted = 0
+    for item in candidates:
+        with SessionLocal() as db:
+            exists = db.scalar(select(NewsItem.id).where(
+                NewsItem.publisher == item["publisher"], NewsItem.source_id == item["source_id"]
+            ))
+        if exists:
+            continue
+        row = NewsItem(**await enrich(item))
+        with SessionLocal() as db:
+            db.add(row)
+            try:
+                db.flush()
+                if row.impact_score >= 80 and row.entitlement != "simulated":
+                    db.add(WeChatDelivery(kind="alert", news_id=row.id, content=alert_content(row)))
+                db.commit()
+                inserted += 1
+            except IntegrityError:
+                db.rollback()
+                if not db.scalar(select(NewsItem.id).where(
+                    NewsItem.publisher == item["publisher"], NewsItem.source_id == item["source_id"]
+                )):
+                    raise
+    if not settings.demo_mode:
+        await process_deliveries()
+    return {"discovered": len(candidates), "inserted": inserted}
+
+
+def list_news(limit=50, publisher=None, q=None):
+    stmt = select(NewsItem).where(active_news()).order_by(
+        NewsItem.published_at.desc(), NewsItem.id.desc()
+    ).limit(max(1, min(limit, 200)))
+    if publisher:
+        stmt = stmt.where(NewsItem.publisher.icontains(publisher, autoescape=True))
+    if q:
+        stmt = stmt.where(or_(*(column.icontains(q, autoescape=True) for column in (
+            NewsItem.title, NewsItem.title_zh, NewsItem.summary_zh,
+        ))))
     with SessionLocal() as db:
-        for item in candidates:
-            if db.scalar(select(NewsItem.id).where(NewsItem.publisher==item["publisher"],NewsItem.source_id==item["source_id"])): continue
-            item=await enrich(item); row=NewsItem(**item); db.add(row)
-            try: db.commit(); db.refresh(row); added.append(serialize(row))
-            except IntegrityError: db.rollback()
-    for item in added:
-        if item["impact_score"]>=80:
-            try: await send_wechat(item)
-            except Exception as exc: print(f"WeChat alert failed: {exc}")
-    return {"discovered":len(candidates),"inserted":len(added)}
-def list_news(limit=50,publisher=None,q=None):
+        return [serialize(row) for row in db.scalars(stmt)]
+
+
+def status():
     with SessionLocal() as db:
-        stmt=select(NewsItem).order_by(desc(NewsItem.published_at)).limit(min(limit,200))
-        if publisher: stmt=stmt.where(NewsItem.publisher.ilike(f"%{publisher}%"))
-        rows=[serialize(x) for x in db.scalars(stmt).all()]
-        return [x for x in rows if not q or q.casefold() in (x["title"]+x["title_zh"]+x["summary_zh"]).casefold()]
-def status(): return {"providers":provider_status(),"database":"connected","news_count":len(list_news(200))}
+        count = db.scalar(select(func.count()).select_from(NewsItem).where(active_news()))
+    return {
+        "providers": provider_status(), "database": "connected", "news_count": count,
+        "demo_mode": settings.demo_mode, "wechat_configured": bool(settings.wechat_webhook),
+    }
