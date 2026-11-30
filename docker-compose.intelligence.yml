@@ -3,6 +3,8 @@ services:
     build: ./intelligence-backend
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     env_file: ./intelligence-backend/.env
+    environment:
+      DATABASE_URL: sqlite:////srv/data/freedium_intelligence.db
     ports: ["127.0.0.1:8000:8000"]
     volumes: ["intel_data:/srv/data"]
     restart: unless-stopped
@@ -10,12 +12,16 @@ services:
     build: ./intelligence-backend
     command: python -m app.worker
     env_file: ./intelligence-backend/.env
+    environment:
+      DATABASE_URL: sqlite:////srv/data/freedium_intelligence.db
     volumes: ["intel_data:/srv/data"]
     restart: unless-stopped
   mcp:
     build: ./intelligence-backend
     command: python -m app.mcp_server
     env_file: ./intelligence-backend/.env
+    environment:
+      DATABASE_URL: sqlite:////srv/data/freedium_intelligence.db
     ports: ["127.0.0.1:8001:8001"]
     volumes: ["intel_data:/srv/data"]
     restart: unless-stopped
