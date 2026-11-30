@@ -1,0 +1,64 @@
+name: Intelligence Docker smoke test
+
+on:
+  push:
+    branches: [feature/freedium-intelligence-mvp]
+    paths:
+      - .github/workflows/intelligence-docker.yml
+      - docker-compose.intelligence.yml
+      - intelligence-backend/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start services
+        run: |
+          cp intelligence-backend/.env.example intelligence-backend/.env
+          echo "MCP_BEARER_TOKEN=$(openssl rand -hex 32)" >> intelligence-backend/.env
+          docker compose -f docker-compose.intelligence.yml up --build --detach --wait --wait-timeout 120
+          docker compose -f docker-compose.intelligence.yml ps
+      - name: Check the API and authenticated MCP
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8000/health
+          curl --fail --silent --show-error http://127.0.0.1:8000/api/intelligence/news \
+            | jq -e '(.items | length == 7 and all(.entitlement == "simulated"))'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8001/mcp)" = 401
+          docker compose -f docker-compose.intelligence.yml exec -T mcp python - <<'PY'
+          import asyncio
+          import json
+          import os
+
+          import httpx
+          from mcp import ClientSession
+          from mcp.client.streamable_http import streamable_http_client
+
+          async def main():
+              token = os.environ["MCP_BEARER_TOKEN"]
+              async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as client:
+                  async with streamable_http_client("http://127.0.0.1:8001/mcp", http_client=client) as (read, write, _):
+                      async with ClientSession(read, write) as session:
+                          await session.initialize()
+                          result = await session.call_tool("get_monitor_status")
+                          assert not result.isError, result
+                          assert json.loads(result.content[0].text)["news_count"] == 7, result
+                          result = await session.call_tool("get_news_by_publisher", {"publisher": "Bloomberg"})
+                          assert not result.isError, result
+                          items = [json.loads(block.text) for block in result.content]
+                          assert len(items) == 1 and items[0]["entitlement"] == "simulated", result
+                          print("Authenticated MCP returned the Bloomberg fixture from shared SQLite.")
+
+          asyncio.run(main())
+          PY
+      - name: Service logs
+        if: failure()
+        run: docker compose -f docker-compose.intelligence.yml logs --no-color
+      - name: Stop smoke-test services
+        if: always()
+        run: docker compose -f docker-compose.intelligence.yml down --volumes
