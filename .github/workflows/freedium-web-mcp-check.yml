@@ -1,0 +1,89 @@
+name: Freedium web MCP verification
+
+on:
+  push:
+    branches: [verify/freedium-web-mcp]
+    paths:
+      - .github/workflows/freedium-web-mcp-check.yml
+      - intelligence-backend/web-verification/**
+
+permissions:
+  contents: read
+  statuses: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 27
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare the isolated demo server
+        run: |
+          python -m pip install -r intelligence-backend/requirements.txt
+          cd intelligence-backend/web-verification
+          curl --fail --silent --show-error --location \
+            https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-amd64 \
+            --output cloudflared
+          echo "56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf  cloudflared" | sha256sum --check
+          chmod u+x cloudflared
+      - name: Run the authorized HTTPS demo
+        working-directory: intelligence-backend/web-verification
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FREEDIUM_WEB_DEMO_CONTROL_PUBKEY: "4a90c45c8b6084e6bd0279236a4c18d0e24a01fae76306f4d623086debfaa36b"
+          FREEDIUM_WEB_DEMO_TUNNEL_PROTOCOL: quic
+        run: |
+          env -u GITHUB_TOKEN python -u run_web_check.py &
+          validation_pid=$!
+          trap 'if kill -0 "$validation_pid" 2>/dev/null; then kill "$validation_pid"; fi' EXIT
+          python - <<'PY'
+          import json
+          import os
+          import time
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+
+          import httpx
+
+          for attempt in range(45):
+              try:
+                  run = json.loads(Path("active-run.json").read_text())
+                  origin = run["origin"]
+                  with httpx.Client(timeout=3) as client:
+                      unauthenticated = client.get(origin + "/mcp")
+                      metadata = client.get(origin + "/.well-known/oauth-protected-resource/mcp")
+                  if unauthenticated.status_code == 401 and metadata.json().get("resource") == origin + "/mcp":
+                      break
+              except (OSError, ValueError, httpx.RequestError):
+                  pass
+              time.sleep(2)
+          else:
+              raise SystemExit("The temporary HTTPS endpoint did not become ready.")
+
+          payload = json.dumps({
+              "state": "pending",
+              "context": "freedium-web-verification",
+              "description": "HTTPS ready " + run["run_id"],
+              "target_url": origin,
+          }).encode()
+          api = os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"]
+          request = Request(api + "/statuses/" + os.environ["GITHUB_SHA"], data=payload, headers={
+              "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
+              "Content-Type": "application/json",
+              "Accept": "application/vnd.github+json",
+          })
+          with urlopen(request, timeout=15) as response:
+              assert response.status == 201
+          print("The protected demo endpoint is ready.")
+          PY
+          wait "$validation_pid"
+          grep -F 'Authenticated Bloomberg lookup: 1 result(s)' web-demo.log
+      - name: Report bounded diagnostics
+        if: always()
+        working-directory: intelligence-backend/web-verification
+        run: |
+          if test -f quick-tunnel.log; then tail -12 quick-tunnel.log; fi
+          if test -f web-demo.log; then tail -18 web-demo.log; fi
