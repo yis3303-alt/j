@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import './App.css';
+import Intelligence from './Intelligence';
 
 const MIRRORS = [
   { label: 'Freedium Mirror',  value: 'freedium_mirror',base: 'https://freedium-mirror.cfd/' },
@@ -139,11 +140,14 @@ function App() {
 
   const listed = tab === 'recent' ? history : bookmarks;
 
+  if (new URLSearchParams(window.location.search).get('view') === 'intelligence') return <Intelligence />;
+
   return (
     <div className="App">
       {/* Top Bar */}
       <div className="top-bar">
         <div className="top-bar-buttons">
+          <button className="icon-button" onClick={() => window.location.assign('/?view=intelligence')} title="Intelligence">News AI</button>
           <button className="icon-button" onClick={handleSupport} title="Support">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
               <path d="M12,21.35l-1.45,-1.32C5.4,15.36 2,12.28 2,8.5 2,5.42 4.42,3 7.5,3c1.74,0 3.41,0.81 4.5,2.09C13.09,3.81 14.76,3 16.5,3 19.58,3 22,5.42 22,8.5c0,3.78 -3.4,6.86 -8.55,11.54L12,21.35z"/>

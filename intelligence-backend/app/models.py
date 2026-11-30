@@ -1,0 +1,21 @@
+from datetime import datetime, timezone
+from sqlalchemy import String, Text, DateTime, Integer, JSON, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+from app.db import Base
+
+class NewsItem(Base):
+    __tablename__ = "news_items"
+    __table_args__ = (UniqueConstraint("publisher", "source_id", name="uq_publisher_source"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    publisher: Mapped[str] = mapped_column(String(40), index=True)
+    source_id: Mapped[str] = mapped_column(String(500))
+    title: Mapped[str] = mapped_column(String(1000))
+    title_zh: Mapped[str] = mapped_column(String(1000), default="")
+    summary_zh: Mapped[str] = mapped_column(Text, default="")
+    url: Mapped[str] = mapped_column(String(2000))
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    topics: Mapped[list] = mapped_column(JSON, default=list)
+    impact_score: Mapped[int] = mapped_column(Integer, default=0)
+    alert_level: Mapped[str] = mapped_column(String(20), default="digest")
+    entitlement: Mapped[str] = mapped_column(String(30), default="metadata_only")

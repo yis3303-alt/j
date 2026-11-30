@@ -1,0 +1,19 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+class Settings(BaseSettings):
+    database_url: str = "sqlite:///./freedium_intelligence.db"
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4.1-mini"
+    wechat_webhook: str = ""
+    poll_interval_seconds: int = 300
+    demo_mode: bool = True
+    rss_medium: str = ""
+    rss_nyt: str = ""
+    rss_washington_post: str = ""
+    rss_bloomberg: str = ""
+    rss_reuters: str = ""
+    rss_economist: str = ""
+    rss_ft: str = ""
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+settings = Settings()
