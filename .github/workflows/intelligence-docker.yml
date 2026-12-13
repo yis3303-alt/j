@@ -38,6 +38,7 @@ jobs:
           python -m pip install -r intelligence-backend/requirements-test.txt
           python -m playwright install --with-deps chromium
           python -m pytest -q intelligence-backend/tests
+          python -B -m unittest discover -s intelligence-backend/windows
   docker-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 15

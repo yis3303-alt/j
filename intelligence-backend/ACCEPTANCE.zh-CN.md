@@ -92,6 +92,19 @@ python -m app.feed_reader medium --limit 3
 
 ## 4. 真实配置与边界
 
+### 单条 Bloomberg Markets 验收
+
+仅在有权临时保存一条公开元数据、交给所选 AI 和 ChatGPT 处理时使用。单条工具独立于常驻服务。它只接收 Bloomberg 的 RSS 标题、明确的公开摘要、发布时间与原文链接，不访问文章页面。缺少摘要时直接停止。来源文件由操作者核实，程序无法从导出文件证明它是全站最新新闻。
+
+1. 选用单独进程和仓库外的私有目录。只在该进程设置 `DEMO_MODE=false`、`RSS_BLOOMBERG`、`FEED_COLLECTION_SOURCES=bloomberg`、`FEED_MCP_SOURCES=bloomberg`、`FEED_AI_SOURCES=bloomberg` 及模型凭据。保留本机的高强度 `MCP_BEARER_TOKEN` 供本地校验。不要给常驻 worker 增加这些范围。查询进程可将 `WECHAT_WEBHOOK` 设为空。
+2. 在后端目录运行 `python -m app.bloomberg_once --directory <私有目录> --rss-file <已授权单条RSS文件>`。要使用获准自动读取的官方 Markets 地址，可将 `--rss-file <文件>` 换为 `--official`。首次查询才读取 RSS，按发布时间选择一条。AI 只接收标题和公开摘要。
+3. 该命令提供 stdio MCP。网页版需由获准的 [Secure MCP Tunnel 客户端](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) 在本机启动此命令，并在 ChatGPT 中连接对应隧道。仅发布一个只读工具 `get_news_by_publisher`。用 `{"publisher":"Bloomberg","limit":1}` 调用，核对返回的原文链接、时间与中文摘要。不要把本机令牌、Webhook 或 AI 密钥粘贴到聊天或插件说明中。
+4. 只有在群推送获准且本人核对结果后，才在独立本机进程中增加 `FEED_WECHAT_SOURCES=bloomberg` 和 Webhook 配置，沿用同一私有目录、权限和令牌。执行 `python -m app.bloomberg_once --directory <私有目录> --send <查询结果中的reference>`。发送的是这一次查询的中文结果和链接。查询工具本身没有发送能力。
+
+每次会话的验收记录只在 15 分钟内可用。推送成功时删除该条 JSON，保留按原文链接散列命名的投递标记。同一私有目录中再次推送相同链接会被阻止。若返回不确定，请先核对群内消息。未投递的 JSON 仍会留在私有目录，验收后应及时清理。接口接受不代表群内可见。常驻服务的自动预警与这次人工触发的单次推送分开运行。
+
+### 常驻服务
+
 - **ChatGPT 网页版**。本次[临时验证任务](https://github.com/yis3303-alt/j/actions/runs/49054652530)通过一次性 OAuth 授权，仅允许读取隔离的模拟库。该入口已关闭。长期使用需部署稳定的 HTTPS MCP 地址及适用的认证服务，再在目标工作区关联。不要复用临时域名或把本机 Bearer 令牌写入 URL。
 - **企业微信**。如需主动发送真实测试消息，在后端配置 `WECHAT_WEBHOOK` 和独立的 `INTELLIGENCE_ADMIN_TOKEN`。只在可信的本机面板输入管理令牌。模拟模式允许主动发送标有“测试”的消息，自动预警与手动重试均跳过真实新闻队列。超时可能发生在对方已收件之后，手动重试前先核对群消息。
 - **授权 Feed**。先核实来源、使用、存储、摘要和分发许可，再设置对应的 `RSS_*` 最终地址及 `DEMO_MODE=false`。采集不跟随跳转，不请求付费文章正文。空地址保持停用。遇到 3xx 时向出版商确认最新获授权地址。开启真实模式前检查共享数据库里待发送的历史预警。
