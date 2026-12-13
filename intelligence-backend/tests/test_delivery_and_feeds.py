@@ -263,6 +263,26 @@ def test_reader_refresh_keeps_counts_only_and_respects_interval(sessions, monkey
         assert db.scalar(select(NewsItem)) is None and db.scalar(select(WeChatDelivery)) is None
 
 
+def test_reader_restart_just_before_due_waits_one_local_tick(sessions, monkeypatch):
+    monkeypatch.setattr(settings, "demo_mode", False)
+    monkeypatch.setattr(settings, "feed_collection_sources", "")
+    monkeypatch.setattr(settings, "feed_reader_sources", "bloomberg")
+    read = AsyncMock(return_value=None)
+    monkeypatch.setattr(reader_monitor, "read_feed", read)
+    tick = reader_monitor.READER_RECHECK_SECONDS
+    assert 0 < tick <= 30
+    with sessions.begin() as db:
+        last = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=900 - tick // 2)
+        db.add(ReaderStatus(source="bloomberg", checked_at=last, state="ok", item_count=4))
+    asyncio.run(reader_monitor.refresh_readers({}))
+    read.assert_not_awaited()
+    with sessions.begin() as db:
+        db.get(ReaderStatus, "bloomberg").checked_at -= timedelta(seconds=tick)
+    asyncio.run(reader_monitor.refresh_readers({}))
+    asyncio.run(reader_monitor.refresh_readers({}))
+    read.assert_awaited_once()
+
+
 def test_mcp_and_wechat_recheck_rights_on_preexisting_records(sessions, monkeypatch):
     monkeypatch.setattr(settings, "demo_mode", False)
     monkeypatch.setattr(settings, "feed_wechat_sources", "")

@@ -10,6 +10,9 @@ from app.models import ReaderStatus
 from app.providers import PUBLISHERS, read_feed, reader_enabled
 
 READER_INTERVAL = 900
+# Recheck local timestamps frequently so a restart or a slightly early tick
+# doesn't delay a due subscription by another full network interval.
+READER_RECHECK_SECONDS = 30
 
 
 async def refresh_readers(validators):
