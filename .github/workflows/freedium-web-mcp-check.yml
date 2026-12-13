@@ -24,6 +24,8 @@ jobs:
         run: |
           python -m pip install -r intelligence-backend/requirements.txt
           cd intelligence-backend/web-verification
+          python check_web_demo.py
+          rm -f web-demo.db
           curl --fail --silent --show-error --location \
             https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-amd64 \
             --output cloudflared
@@ -81,6 +83,18 @@ jobs:
           PY
           wait "$validation_pid"
           grep -F 'Authenticated Bloomberg lookup: 1 result(s)' web-demo.log
+      - name: Close the readiness status
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_RESULT: ${{ job.status }}
+        run: |
+          state=failure
+          if [ "$JOB_RESULT" = success ]; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state="$state" -f context=freedium-web-verification \
+            -f description="Temporary web test finished" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
       - name: Report bounded diagnostics
         if: always()
         working-directory: intelligence-backend/web-verification

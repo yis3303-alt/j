@@ -67,7 +67,7 @@ def main():
             info = {"origin": origin, "run_id": run_id}
             active.write_text(json.dumps(info), encoding="utf-8")
             print(json.dumps(info), flush=True)
-            for _ in range(900):
+            for _ in range(600):
                 if service.poll() is not None or tunnel.poll() is not None:
                     raise RuntimeError("A component of the web validation stopped unexpectedly.")
                 if (directory / f"stop-{run_id}").exists():

@@ -35,8 +35,8 @@ TOKEN_SECONDS = 900
 CALLBACK = re.compile(r"https://chatgpt\.com/(?:connector_platform_oauth_redirect|connector/oauth/[A-Za-z0-9_-]+)\Z")
 HTML_HEADERS = {
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'none'; form-action 'self' https://chatgpt.com; frame-ancestors 'none'; base-uri 'none'",
+    "Referrer-Policy": "strict-origin",
 }
 
 
@@ -119,7 +119,11 @@ class DemoAuthorization:
                 '<form method="post"><button type="submit">授权读取模拟新闻</button></form></html>',
                 headers=HTML_HEADERS,
             )
-        if request.headers.get("origin") != self.origin:
+        offered_origin = request.headers.get("origin")
+        same_origin_navigation = (
+            offered_origin in (None, "null") and request.headers.get("sec-fetch-site") == "same-origin"
+        )
+        if offered_origin != self.origin and not same_origin_navigation:
             return Response("Invalid approval origin.", status_code=403)
         if not self.approval_file.exists() or self.approval_file.read_text().strip() != handle:
             return Response("The local owner has not approved this request.", status_code=403)
@@ -135,7 +139,7 @@ class DemoAuthorization:
         )
         return RedirectResponse(
             construct_redirect_uri(str(params.redirect_uri), code=code, state=params.state),
-            status_code=303, headers=HTML_HEADERS,
+            status_code=303, headers={**HTML_HEADERS, "Referrer-Policy": "no-referrer"},
         )
 
 
@@ -155,6 +159,7 @@ def build_server():
     os.environ.update(
         DEMO_MODE="true", OPENAI_API_KEY="", WECHAT_WEBHOOK="", INTELLIGENCE_ADMIN_TOKEN="", MCP_BEARER_TOKEN="",
         DATABASE_URL=f"sqlite:///{(folder / 'web-demo.db').as_posix()}",
+        **{f"RSS_{key}": "" for key in ("MEDIUM", "NYT", "WASHINGTON_POST", "BLOOMBERG", "REUTERS", "ECONOMIST", "FT")},
     )
     from app.db import Base, engine
     from app.mcp_server import (
@@ -199,6 +204,8 @@ def build_server():
                 command = json.loads(body)
             except (InvalidSignature, ValueError):
                 return Response(status_code=403)
+            if not isinstance(command, dict):
+                return Response(status_code=400)
             if command.get("origin") != origin or command.get("run_id") != supervisor_id:
                 return Response(status_code=403)
             if command.get("action") == "stop":
@@ -224,8 +231,11 @@ def build_server():
     def lookup_publisher(publisher: str, limit: int = 20):
         """Query Freedium simulated news by publication, including Bloomberg."""
         result = get_news_by_publisher(publisher, limit)
-        if publisher.casefold() == "bloomberg":
-            print(f"Authenticated Bloomberg lookup: {len(result)} result(s)", flush=True)
+        if publisher.strip().casefold() == "bloomberg" and len(result) == 1:
+            item = result[0]
+            if (item.get("publisher") == "Bloomberg" and item.get("entitlement") == "simulated"
+                    and "原油供应紧急事件情景" in item.get("title_zh", "")):
+                print("Authenticated Bloomberg lookup: 1 result(s)", flush=True)
         return result
 
     return app.streamable_http_app()
