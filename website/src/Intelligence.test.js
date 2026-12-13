@@ -10,12 +10,12 @@ const sample = {
 const originalFetch = global.fetch;
 let root, container;
 
-function serve(items = [sample], demo = true) {
+function serve(items = [sample], demo = true, providers) {
   global.fetch.mockImplementation(async url => ({
     ok: true,
     json: async () => url.endsWith('/status') ? {
       demo_mode: demo,
-      providers: [{key: 'bloomberg', publisher: 'Bloomberg', configured: true, enabled: !demo,
+      providers: providers ?? [{key: 'bloomberg', publisher: 'Bloomberg', configured: true, enabled: !demo,
         mode: demo ? 'simulated' : 'configured_feed'}],
     } : {items},
   }));
@@ -42,6 +42,10 @@ const renderDashboard = () => act(async () => root.render(<App />));
 const find = selector => container.querySelector(selector);
 const article = () => find('article');
 const button = name => [...container.querySelectorAll('button')].find(el => el.textContent === name);
+const reader = {
+  key: 'bloomberg', publisher: 'Bloomberg', configured: true, enabled: false,
+  reader_refresh: true, last_checked_at: '2026-01-01T12:00:00Z', item_count: 0,
+};
 
 test('Intelligence skips Reader effects and never links a simulated story', async () => {
   await renderDashboard();
@@ -65,6 +69,50 @@ test('Feed metadata links to the publisher and hides non-HTTP links', async () =
   expect(find('.provider').textContent).toBe('Bloomberg · 自动采集');
   expect(container.querySelectorAll('article a')).toHaveLength(1);
   expect(find('article a').href).toBe(metadata.url);
+});
+
+test('personal RSS counts stay separate from news access even with conflicting flags', async () => {
+  serve([], false, [{...reader, mcp_enabled: true, ai_enabled: true, wechat_enabled: true}]);
+  await renderDashboard();
+  expect(find('.provider').textContent).toBe('Bloomberg · 个人订阅');
+  expect(find('tbody td').textContent).toContain('0 条');
+  expect(find('time').dateTime).toBe(reader.last_checked_at);
+  expect(container.querySelectorAll('tbody .available')).toHaveLength(0);
+  expect(find('.intel-empty').textContent).toContain('未启用新闻入库');
+  expect(find('.intel-empty').textContent).toContain('授权');
+  expect(article()).toBeNull();
+});
+
+test('mixed sources expose independent permissions and explain reader-only selections', async () => {
+  serve([], false, [
+    {...reader, item_count: null, last_checked_at: null},
+    {key: 'reuters', publisher: 'Reuters', configured: true, enabled: true, reader_refresh: false,
+      mcp_enabled: true, ai_enabled: false, wechat_enabled: true},
+  ]);
+  await renderDashboard();
+  expect(find('tbody td').textContent).toBe('暂无计数尚未检查');
+  expect(find('time')).toBeNull();
+  expect([...container.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual([
+    '出版商', '个人 RSS 计数', '新闻入库', 'MCP 查询', 'AI 摘要', '企业微信推送',
+  ]);
+  expect([...container.querySelectorAll('tbody tr:last-child td')].map(cell => cell.textContent)).toEqual([
+    '未启用', '已启用', '已启用', '未启用', '已启用',
+  ]);
+  expect(find('.intel-empty').textContent).toBe('暂无匹配新闻。');
+  await act(async () => {
+    find('select').value = 'Bloomberg';
+    find('select').dispatchEvent(new Event('change', {bubbles: true}));
+  });
+  expect(find('.intel-empty').textContent).toContain('所选来源未启用新闻入库');
+});
+
+test('an empty live configuration never fills in simulated publishers', async () => {
+  serve([], false, []);
+  await renderDashboard();
+  expect(find('select').options).toHaveLength(1);
+  expect(find('.provider')).toBeNull();
+  expect(find('.intel-empty').textContent).toContain('未启用新闻入库');
+  expect(article()).toBeNull();
 });
 
 test('a mode change between responses hides conflicting data until retry', async () => {

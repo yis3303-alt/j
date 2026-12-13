@@ -10,3 +10,22 @@
 }
 .intel-card { min-width: 0; overflow-wrap: anywhere; }
 .intel-toolbar { flex-wrap: wrap; }
+.intel-access {
+  overflow-x: auto;
+  margin: 18px 0;
+  border: 1px solid #303030;
+  border-radius: 12px;
+}
+.intel-access table {
+  width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+  text-align: left;
+  color: #aaa;
+  font-size: 13px;
+}
+.intel-access th, .intel-access td { padding: 13px 12px; font-weight: normal; }
+.intel-access thead { background: #171717; color: #ddd; }
+.intel-access tbody tr { border-top: 1px solid #292929; }
+.intel-access small { display: block; margin-top: 4px; }
+.intel-access .available { color: #86efac; }

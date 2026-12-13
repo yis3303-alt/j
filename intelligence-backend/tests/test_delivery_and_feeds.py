@@ -9,10 +9,10 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
-from app import main, notifications, providers, service
+from app import main, notifications, providers, reader_monitor, service
 from app.config import settings
 from app.db import Base
-from app.models import NewsItem, WeChatDelivery
+from app.models import NewsItem, ReaderStatus, WeChatDelivery
 
 
 @pytest.fixture
@@ -20,11 +20,19 @@ def sessions(monkeypatch):
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine)
-    for module in (main, notifications, service):
+    for module in (main, notifications, service, reader_monitor):
         monkeypatch.setattr(module, "SessionLocal", factory)
     monkeypatch.setattr(settings, "demo_mode", True)
     monkeypatch.setattr(settings, "wechat_webhook", "https://bot.test/send?key=mock-secret")
     monkeypatch.setattr(settings, "openai_api_key", "")
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(settings, "ai_provider", "openai")
+    monkeypatch.setattr(settings, "rss_bloomberg", "https://example.org/feed")
+    monkeypatch.setattr(settings, "feed_collection_sources", "bloomberg")
+    monkeypatch.setattr(settings, "feed_reader_sources", "")
+    monkeypatch.setattr(settings, "feed_ai_sources", "")
+    monkeypatch.setattr(settings, "feed_mcp_sources", "")
+    monkeypatch.setattr(settings, "feed_wechat_sources", "bloomberg")
     try:
         yield factory
     finally:
@@ -200,3 +208,110 @@ def test_min_impact_is_applied_before_limiting_the_results(sessions):
         )
     assert service.list_news(limit=1)[0]["title"] == "digest"
     assert service.list_news(limit=1, min_impact=60)[0]["title"] == "important"
+
+
+def test_alert_content_cannot_inject_mentions_or_markdown():
+    row = news("Emergency\n# @all [click](https://x.invalid)", summary_zh="<@all>", impact_score=90)
+    row.url = "https://example.org/a)b"
+    text = notifications.alert_content(row)
+    assert "@all" not in text and "[click]" not in text
+    assert text.count("](") == 1 and text.endswith("(https://example.org/a%29b)")
+    row.url = "javascript:alert(1)"
+    assert "javascript" not in notifications.alert_content(row)
+
+
+def test_reader_refresh_keeps_counts_only_and_respects_interval(sessions, monkeypatch):
+    monkeypatch.setattr(settings, "demo_mode", False)
+    monkeypatch.setattr(settings, "feed_collection_sources", "")
+    monkeypatch.setattr(settings, "feed_reader_sources", "bloomberg")
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        if len(calls) == 2:
+            assert request.headers["If-None-Match"] == '"reader"'
+            return httpx.Response(304)
+        return httpx.Response(
+            200,
+            headers={"ETag": '"reader"'},
+            content=b"""<rss version="2.0">
+            <channel><item><title>Private headline</title><link>https://example.org/story</link>
+            </item></channel></rss>""",
+        )
+
+    monkeypatch.setattr(
+        providers,
+        "outbound_client",
+        lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handle), **kw),
+    )
+    validators = {}
+    for _ in range(2):
+        asyncio.run(reader_monitor.refresh_readers(validators))
+    assert len(calls) == 1
+    with sessions.begin() as db:
+        row = db.get(ReaderStatus, "bloomberg")
+        assert (row.item_count, row.state) == (1, "ok")
+        row.checked_at -= timedelta(minutes=20)
+    asyncio.run(reader_monitor.refresh_readers(validators))
+    assert len(calls) == 2
+    report = service.status(mcp_only=True)
+    source = next(p for p in report["providers"] if p["key"] == "bloomberg")
+    assert source["item_count"] == 1 and source["reader_refresh"] and not source["enabled"]
+    assert "Private headline" not in str(report) and "example.org" not in str(report)
+    assert not service.list_news() and not service.list_news(mcp_only=True)
+    with sessions() as db:
+        assert db.scalar(select(NewsItem)) is None and db.scalar(select(WeChatDelivery)) is None
+
+
+def test_mcp_and_wechat_recheck_rights_on_preexisting_records(sessions, monkeypatch):
+    monkeypatch.setattr(settings, "demo_mode", False)
+    monkeypatch.setattr(settings, "feed_wechat_sources", "")
+    with sessions.begin() as db:
+        item = news("old")
+        db.add(item)
+        db.flush()
+        db.add(WeChatDelivery(kind="alert", news_id=item.id, content="old queued alert"))
+    send = AsyncMock(return_value="")
+    monkeypatch.setattr(notifications, "send_wechat", send)
+    assert service.list_news() and not service.list_news(mcp_only=True)
+    assert service.status(mcp_only=True)["news_count"] == 0
+    monkeypatch.setattr(settings, "feed_mcp_sources", "bloomberg")
+    assert service.list_news(mcp_only=True)
+    asyncio.run(notifications.process_deliveries())
+    send.assert_not_awaited()
+    monkeypatch.setattr(settings, "feed_collection_sources", "")
+    monkeypatch.setattr(settings, "feed_wechat_sources", "bloomberg")
+    assert not service.list_news() and not service.list_news(mcp_only=True)
+    asyncio.run(notifications.process_deliveries())
+    send.assert_not_awaited()
+
+
+def test_collection_alone_never_grants_ai_or_alerts(sessions, monkeypatch):
+    monkeypatch.setattr(settings, "demo_mode", False)
+    monkeypatch.setattr(settings, "feed_wechat_sources", "")
+    monkeypatch.setattr(settings, "gemini_api_key", "mock")
+    monkeypatch.setattr(settings, "ai_provider", "gemini")
+    monkeypatch.setattr(
+        service,
+        "collect_all",
+        AsyncMock(
+            return_value=[
+                {
+                    "publisher": "Bloomberg",
+                    "source_id": "id1",
+                    "title": "Emergency test",
+                    "entitlement": "metadata_only",
+                    "url": "https://example.org/sample",
+                }
+            ]
+        ),
+    )
+    enrich = AsyncMock(wraps=service.enrich)
+    monkeypatch.setattr(service, "enrich", enrich)
+    monkeypatch.setattr(notifications, "send_wechat", AsyncMock(return_value=""))
+    assert asyncio.run(service.collect_once())["inserted"] == 1
+    assert enrich.await_args.kwargs == {"allow_ai": False}
+    assert service.list_news()[0]["alert_level"] == "breaking"
+    assert not service.list_news(mcp_only=True)
+    with sessions() as db:
+        assert db.scalar(select(WeChatDelivery)) is None

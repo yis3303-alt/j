@@ -33,22 +33,42 @@ def feed_url(key):
     return getattr(settings, PUBLISHERS[key][1]).strip()
 
 
-def collection_enabled(key):
+def permitted(key, action):
+    """Link each live operation to an exact, explicitly configured source key."""
     if settings.demo_mode or not feed_url(key):
         return False
-    allowed = settings.feed_collection_sources
-    return allowed is None or key in {name.strip().lower() for name in allowed.split(",")}
+    allowed = getattr(settings, f"feed_{action}_sources")
+    return key in {name.strip().lower() for name in allowed.split(",")}
 
 
-async def read_feed(key):
+def collection_enabled(key):
+    return permitted(key, "collection")
+
+
+def enabled_publishers(action):
+    return {
+        name for key, (name, _) in PUBLISHERS.items() if collection_enabled(key) and permitted(key, action)
+    }
+
+
+def reader_enabled(key):
+    return permitted(key, "reader") and not collection_enabled(key)
+
+
+async def read_feed(key, *, validators=None):
     """Read one operator-configured XML feed. Never follow article links or redirects."""
     url = feed_url(key)
     if not url:
         raise ValueError("No feed configured")
+    headers = {"User-Agent": "FreediumIntelligence/0.1"}
+    if validators is not None:
+        headers.update(validators)
     async with (
         outbound_client(timeout=15) as client,
-        client.stream("GET", url, headers={"User-Agent": "FreediumIntelligence/0.1"}) as response,
+        client.stream("GET", url, headers=headers) as response,
     ):
+        if response.status_code == 304 and validators:
+            return None
         response.raise_for_status()
         data = BytesIO()
         async for block in response.aiter_bytes(32768):
@@ -60,6 +80,12 @@ async def read_feed(key):
     parsed = feedparser.parse(data)
     if not parsed.version.startswith(("rss", "atom")):
         raise ValueError("Expected an RSS or Atom document")
+    if validators is not None:
+        validators.clear()
+        for header, request_header in (("etag", "If-None-Match"), ("last-modified", "If-Modified-Since")):
+            val = response.headers.get(header, "")
+            if val and val.isascii() and val.isprintable() and len(val) < 512:
+                validators[request_header] = val
     return parsed
 
 
@@ -117,6 +143,8 @@ def provider_status():
     sources = []
     for key, (publisher, _) in PUBLISHERS.items():
         configured = bool(feed_url(key))
+        if not configured and not settings.demo_mode:
+            continue
         enabled = collection_enabled(key)
         if settings.demo_mode:
             mode = "simulated"
@@ -133,6 +161,14 @@ def provider_status():
                 "configured": configured,
                 "enabled": enabled,
                 "mode": mode,
+                "reader_refresh": reader_enabled(key),
+                "mcp_enabled": enabled and permitted(key, "mcp"),
+                "ai_enabled": enabled
+                and permitted(key, "ai")
+                and bool(
+                    settings.gemini_api_key if settings.ai_provider == "gemini" else settings.openai_api_key
+                ),
+                "wechat_enabled": enabled and permitted(key, "wechat") and bool(settings.wechat_webhook),
             }
         )
     return sources

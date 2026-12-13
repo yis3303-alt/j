@@ -6,6 +6,16 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 
 
+class ReaderStatus(Base):
+    """One current operational reading per subscription. No article data or feed URL."""
+
+    __tablename__ = "reader_status"
+    source: Mapped[str] = mapped_column(String(32), primary_key=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime)
+    item_count: Mapped[int | None] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(16))
+
+
 class NewsItem(Base):
     __tablename__ = "news_items"
     __table_args__ = (UniqueConstraint("publisher", "source_id", name="uq_publisher_source"),)

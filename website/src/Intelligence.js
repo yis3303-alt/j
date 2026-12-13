@@ -6,11 +6,45 @@ const API = (process.env.REACT_APP_INTELLIGENCE_API || defaultAPI).replace(/\/$/
 const PATH = `${API}/api/intelligence`;
 const deliveryLabels = {pending: '等待自动重试', sending: '正在发送', sent: '已发送', failed: '发送失败'};
 const emptyFilter = {publisher: '', query: ''};
+const newsFeatures = [
+  ['enabled', '新闻入库'],
+  ['mcp_enabled', 'MCP 查询'],
+  ['ai_enabled', 'AI 摘要'],
+  ['wechat_enabled', '企业微信推送'],
+];
 
 async function request(path, options) {
   const response = await fetch(`${PATH}${path}`, options);
   if (!response.ok) throw new Error(String(response.status));
   return response.json();
+}
+
+function ProviderAccess({providers}) {
+  if (!providers.length) return null;
+  return <section className="intel-access" aria-label="来源与权限" tabIndex={0}>
+    <table>
+      <thead><tr>
+        <th scope="col">出版商</th>
+        <th scope="col">个人 RSS 计数</th>
+        {newsFeatures.map(([key, label]) => <th key={key} scope="col">{label}</th>)}
+      </tr></thead>
+      <tbody>{providers.map(source => <tr key={source.key}>
+        <th scope="row"><span className={source.enabled ? 'provider ready' : 'provider'}>
+          {source.publisher} · {source.enabled ? '自动采集' : source.reader_refresh ? '个人订阅' : '仅配置 RSS'}
+        </span></th>
+        <td>{source.reader_refresh ? <>
+          {source.item_count == null ? '暂无计数' : `${source.item_count} 条`}
+          <small>{source.last_checked_at ? <time dateTime={source.last_checked_at}>
+            上次检查 {new Date(source.last_checked_at).toLocaleString('zh-CN')}
+          </time> : '尚未检查'}</small>
+        </> : '未启用'}</td>
+        {newsFeatures.map(([key]) => {
+          const available = source.enabled && source[key];
+          return <td key={key} className={available ? 'available' : ''}>{available ? '已启用' : '未启用'}</td>;
+        })}
+      </tr>)}</tbody>
+    </table>
+  </section>;
 }
 
 export default function Intelligence({navigation}) {
@@ -119,6 +153,9 @@ export default function Intelligence({navigation}) {
   }
 
   const awaitingRetry = ['pending', 'sending'].includes(deliveryState);
+  const enabledCount = status?.providers.filter(source => source.enabled).length;
+  const canIngest = status?.providers.some(source =>
+    source.enabled && (!filter.publisher || filter.publisher === source.publisher));
 
   return <main className="intel-page">
     <header className="intel-header">
@@ -127,7 +164,7 @@ export default function Intelligence({navigation}) {
         <h1>Market Intelligence<span>.</span></h1>
         <p>{!status ? '数据来源待确认' : status.demo_mode
           ? '模拟模式 · 所有新闻均为虚构测试情景'
-          : 'Feed 模式 · 仅展示新闻元数据和摘要'}</p>
+          : '个人 RSS 订阅仅更新条目数。新闻入库及后续使用需按来源授权。'}</p>
       </div>
       {navigation}
     </header>
@@ -135,7 +172,7 @@ export default function Intelligence({navigation}) {
       <div><strong>{status?.providers.length ?? '—'}</strong><span>出版商</span></div>
       <div><strong>{loading || error ? '—' : items.length}</strong><span>当前结果</span></div>
       <div><strong>{status?.providers.filter(source => source.configured ?? source.enabled).length ?? '—'}</strong>
-        <span>已配置 Feed · 自动采集 {status?.providers.filter(source => source.enabled).length ?? '—'}</span></div>
+        <span>已配置 Feed · {status?.demo_mode ? '自动采集' : '新闻入库'} {enabledCount ?? '—'}</span></div>
     </section>
     <form className="intel-toolbar" onSubmit={event => {
       event.preventDefault();
@@ -155,11 +192,11 @@ export default function Intelligence({navigation}) {
         setFilter(emptyFilter);
       }}>清空筛选</button>}
     </form>
-    {status && <section className="provider-strip">
+    {status && (status.demo_mode ? <section className="provider-strip">
       {status.providers.map(source => <span key={source.key} className={source.enabled ? 'provider ready' : 'provider'}>
         {source.publisher} · {source.enabled ? '自动采集' : source.configured ? 'RSS 仅手动' : '待授权或配置'}
       </span>)}
-    </section>}
+    </section> : <ProviderAccess providers={status.providers} />)}
     {wechatConfigured && <section aria-label="微信推送测试">
       <div className="intel-toolbar">
         <input type="password" aria-label="管理令牌" placeholder="管理令牌" autoComplete="off" value={token} onChange={event => setToken(event.target.value)} />
@@ -187,6 +224,10 @@ export default function Intelligence({navigation}) {
               <a href={item.url} target="_blank" rel="noreferrer">查看原文 ↗</a>}
           </div>
         </article>)}
-      </section> : <div className="intel-empty">暂无匹配新闻。</div>}
+      </section> : <div className="intel-empty">
+        {status && !status.demo_mode && !canIngest
+          ? `${filter.publisher ? '所选来源' : '当前所有来源均'}未启用新闻入库。请先取得相应授权，再配置允许入库的来源。`
+          : '暂无匹配新闻。'}
+      </div>}
   </main>;
 }

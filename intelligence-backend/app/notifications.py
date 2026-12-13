@@ -1,5 +1,6 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
+from urllib.parse import quote, urlsplit
 
 import httpx
 from sqlalchemy import select, update
@@ -8,6 +9,7 @@ from app.config import settings
 from app.db import SessionLocal
 from app.models import NewsItem, WeChatDelivery
 from app.outbound import outbound_client
+from app.providers import enabled_publishers
 
 RETRY_DELAYS = (5, 30)
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
@@ -19,10 +21,22 @@ def utc_now():
 
 
 def alert_content(item):
+    # RSS titles and model output are untrusted strings inside WeCom Markdown.
+    def plain(value):
+        return " ".join(value.split()).translate(str.maketrans("@<>[]()#*_`\\", "＠＜＞［］（）＃＊＿｀＼"))
+
+    link = ""
+    try:
+        url = urlsplit(item.url)
+        if url.scheme in ("http", "https") and url.hostname and url.username is None:
+            target = quote(item.url, safe=":/?&=.%+#~_-")
+            link = f"\n\n[查看原文]({target})"
+    except ValueError:
+        pass
     return (
-        f"### {item.title_zh or item.title}\n> 来源：{item.publisher}\n"
+        f"### {plain(item.title_zh or item.title)}\n> 来源：{plain(item.publisher)}\n"
         f"> 预警：{item.alert_level}（{item.impact_score}分）\n\n"
-        f"{item.summary_zh}\n\n[查看原文]({item.url})"
+        f"{plain(item.summary_zh)}{link}"
     )
 
 
@@ -61,7 +75,8 @@ def active_deliveries():
         select(NewsItem.id)
         .where(
             NewsItem.id == WeChatDelivery.news_id,
-            NewsItem.entitlement != "simulated",
+            NewsItem.entitlement == "metadata_only",
+            NewsItem.publisher.in_(enabled_publishers("wechat")),
         )
         .exists()
     )

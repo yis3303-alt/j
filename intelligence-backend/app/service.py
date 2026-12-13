@@ -6,9 +6,9 @@ from sqlalchemy.exc import IntegrityError
 from app.analyzer import enrich
 from app.config import settings
 from app.db import SessionLocal
-from app.models import NewsItem, WeChatDelivery
+from app.models import NewsItem, ReaderStatus, WeChatDelivery
 from app.notifications import alert_content, process_deliveries
-from app.providers import collect_all, provider_status
+from app.providers import collect_all, enabled_publishers, provider_status
 
 
 def serialize(row):
@@ -22,10 +22,11 @@ def serialize(row):
     return data
 
 
-def active_news():
+def active_news(*, mcp_only=False):
     if settings.demo_mode:
         return NewsItem.entitlement == "simulated"
-    return NewsItem.entitlement != "simulated"
+    allowed = enabled_publishers("mcp" if mcp_only else "collection")
+    return (NewsItem.entitlement == "metadata_only") & NewsItem.publisher.in_(allowed)
 
 
 async def seed_demo():
@@ -36,6 +37,8 @@ async def seed_demo():
 async def collect_once():
     candidates = await collect_all()
     inserted = 0
+    ai = enabled_publishers("ai")
+    wechat = enabled_publishers("wechat")
     for item in candidates:
         with SessionLocal() as db:
             exists = db.scalar(
@@ -45,12 +48,12 @@ async def collect_once():
             )
         if exists:
             continue
-        row = NewsItem(**await enrich(item))
+        row = NewsItem(**await enrich(item, allow_ai=item["publisher"] in ai))
         with SessionLocal() as db:
             db.add(row)
             try:
                 db.flush()
-                if row.impact_score >= 80 and row.entitlement != "simulated":
+                if row.impact_score >= 80 and row.entitlement == "metadata_only" and row.publisher in wechat:
                     db.add(WeChatDelivery(kind="alert", news_id=row.id, content=alert_content(row)))
                 db.commit()
                 inserted += 1
@@ -67,8 +70,12 @@ async def collect_once():
     return {"discovered": len(candidates), "inserted": inserted}
 
 
-def list_news(limit=50, publisher=None, q=None, min_impact=None):
-    stmt = select(NewsItem).where(active_news()).order_by(NewsItem.published_at.desc(), NewsItem.id.desc())
+def list_news(limit=50, publisher=None, q=None, min_impact=None, *, mcp_only=False):
+    stmt = (
+        select(NewsItem)
+        .where(active_news(mcp_only=mcp_only))
+        .order_by(NewsItem.published_at.desc(), NewsItem.id.desc())
+    )
     if min_impact is not None:
         stmt = stmt.where(NewsItem.impact_score >= min_impact)
     if publisher:
@@ -90,11 +97,20 @@ def list_news(limit=50, publisher=None, q=None, min_impact=None):
         return [serialize(row) for row in db.scalars(stmt.limit(max(1, min(limit, 200))))]
 
 
-def status():
+def status(*, mcp_only=False):
+    sources = provider_status()
     with SessionLocal() as db:
-        count = db.scalar(select(func.count()).select_from(NewsItem).where(active_news()))
+        count = db.scalar(select(func.count()).select_from(NewsItem).where(active_news(mcp_only=mcp_only)))
+        for source in sources:
+            if source["reader_refresh"]:
+                row = db.get(ReaderStatus, source["key"])
+                source.update(
+                    last_checked_at=row.checked_at.replace(tzinfo=UTC).isoformat() if row else None,
+                    item_count=row.item_count if row else None,
+                    reader_state=row.state if row else "pending",
+                )
     return {
-        "providers": provider_status(),
+        "providers": sources,
         "database": "connected",
         "news_count": count,
         "demo_mode": settings.demo_mode,

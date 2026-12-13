@@ -45,7 +45,7 @@ def test_manual_feeds_are_excluded_from_both_collection_paths(reader, monkeypatc
     status = {p["key"]: p for p in providers.provider_status()}
     assert status["bloomberg"]["configured"] and not status["bloomberg"]["enabled"]
     assert status["bloomberg"]["mode"] == "reader_only"
-    assert not status["reuters"]["configured"]
+    assert "reuters" not in status
     assert "test-only" not in str(status)
     assert asyncio.run(providers.collect_all()) == []
     assert asyncio.run(providers.fetch_feed("bloomberg")) == []

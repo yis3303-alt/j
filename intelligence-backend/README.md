@@ -25,13 +25,18 @@ Reuters, The Economist, and Financial Times. Demo items are fictional and have
 no article links. They never trigger automatic alerts. The example includes
 six public RSS addresses. Reuters needs an authenticated URL from Reuters Connect.
 From this folder run `python -m app.feed_reader` for local status and
-`python -m app.feed_reader bloomberg --check` for a one-time feed check.
+`python -m app.feed_reader medium --check` for a one-time reader check.
 Omit `--check` to read titles and links locally without archiving, AI or alerts.
 
-Keep `FEED_COLLECTION_SOURCES=` empty for manual reading. To collect licensed metadata,
-set it to the comma-separated source keys permitted for your enabled integrations
-and set `DEMO_MODE=false`. Existing deployments without this setting preserve
-their previous behavior. Add the empty setting before importing public presets.
+Set `DEMO_MODE=false` for live mode. Only configured sources appear in live status.
+Use `FEED_READER_SOURCES` for personal subscription counts at 15-minute intervals
+without storing articles or invoking an AI model. Counts do not represent ingested news.
+
+Enable licensed metadata ingestion with `FEED_COLLECTION_SOURCES`. Set
+`FEED_MCP_SOURCES`, `FEED_AI_SOURCES` and `FEED_WECHAT_SOURCES` independently
+for each permitted use. Each list takes comma-separated source keys. The last
+three require ingestion permission too. All lists default to empty, including on
+upgrade. Review existing data and queued messages before re-enabling a source.
 Use only official or explicitly authorized final URLs under `RSS_*`. Redirects are not followed.
 The adapter reads feed metadata and links to the
 publisher. Follow each publisher's terms for storage, AI processing and alerts.
@@ -45,13 +50,17 @@ retries, after 5 and 30 seconds. The dashboard shows test delivery status and
 supports a manual retry after the automatic attempts are exhausted. A network
 failure after webhook acceptance can cause a duplicate message.
 
-`OPENAI_API_KEY` optionally enables Chinese headline translation and a short
-summary based on the headline. Demo records use fixed Chinese text.
+For Chinese headline summaries, use `AI_PROVIDER=openai` with `OPENAI_API_KEY`
+or `AI_PROVIDER=gemini` with `GEMINI_API_KEY` in the service environment.
+Only the selected model receives the title of each newly inserted, eligible item.
+Demo records use fixed Chinese text. WeCom sends authorized alerts at scores of 80 or more.
 
 ## MCP
 
-Set a distinct `MCP_BEARER_TOKEN` and start `python -m app.mcp_server`. The
-server requires a token to start. Connect a Streamable HTTP client to
+Local desktop clients can run `python -m app.mcp_server --stdio` with
+`intelligence-backend` as the working directory. This opens no network port.
+For loopback HTTP set a distinct `MCP_BEARER_TOKEN` and start
+`python -m app.mcp_server --local`. Connect a Streamable HTTP client to
 `http://127.0.0.1:8001/mcp` with `Authorization: Bearer <MCP_BEARER_TOKEN>`
 on every request. Use HTTPS for any remote connection. The MCP and API services
 read the same database. Keep both access tokens out of the React build. This is
