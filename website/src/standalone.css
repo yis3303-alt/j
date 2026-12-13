@@ -1,0 +1,15 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: #050505;
+  color: #fff;
+  font-family: system-ui, sans-serif;
+}
+
+button, input, select {
+  font: inherit;
+}

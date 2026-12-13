@@ -48,6 +48,12 @@ const formatDate = (ts) =>
   new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
 function App() {
+  return new URLSearchParams(window.location.search).get('view') === 'intelligence'
+    ? <Intelligence navigation={<a className="intel-back" href="/">← Reader</a>} />
+    : <Reader />;
+}
+
+function Reader() {
   const [url, setUrl] = useState('');
   const [mirror, setMirror] = useState(() => {
     try {
@@ -139,8 +145,6 @@ function App() {
   const handleSupport = () => window.open('https://support.inulute.com', '_blank');
 
   const listed = tab === 'recent' ? history : bookmarks;
-
-  if (new URLSearchParams(window.location.search).get('view') === 'intelligence') return <Intelligence />;
 
   return (
     <div className="App">

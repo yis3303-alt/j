@@ -1,0 +1,13 @@
+*
+!package.json
+!package-lock.json
+!src
+src/*
+!src/Intelligence.js
+!src/Intelligence.css
+!src/intelligence-entry.js
+!src/standalone.css
+!standalone
+standalone/*
+!standalone/index.html
+!standalone/nginx.conf

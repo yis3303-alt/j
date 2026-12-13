@@ -1,3 +1,11 @@
+## Freedium Intelligence · 新闻面板
+
+本分支的新闻面板默认使用七家出版商的虚构样本。Docker 版仅运行独立面板、API、后台任务和只读 MCP。启用真实数据时，只接入官方或明确授权的 RSS / Feed，保留元数据与原文链接。
+
+[中文部署与验收指南](intelligence-backend/ACCEPTANCE.zh-CN.md) · [API 与开发说明](intelligence-backend/README.md) · [Compose 配置](docker-compose.intelligence.yml)
+
+---
+
 <div align='center'>
 
 <picture>

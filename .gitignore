@@ -36,3 +36,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 freedium_intelligence.db
+intelligence-backend/*.db-*
+intelligence-backend/web-verification/*.key
+intelligence-backend/web-verification/*.db*
+intelligence-backend/web-verification/active-run.json
+intelligence-backend/web-verification/approve-*
+intelligence-backend/web-verification/stop-*

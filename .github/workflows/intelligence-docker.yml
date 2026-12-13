@@ -1,4 +1,4 @@
-name: Intelligence Docker smoke test
+name: Freedium Intelligence verification
 
 on:
   push:
@@ -7,12 +7,37 @@ on:
       - .github/workflows/intelligence-docker.yml
       - docker-compose.intelligence.yml
       - intelligence-backend/**
+      - website/**
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test and build the React client
+        working-directory: website
+        run: |
+          npm ci --no-audit --no-fund
+          npm test -- --watchAll=false --runInBand
+          npm run build
+      - name: Test API, MCP, feeds and WeCom with local fixtures
+        run: |
+          python -m pip install -r intelligence-backend/requirements-test.txt
+          python -m playwright install --with-deps chromium
+          python -m pytest -q intelligence-backend/tests
   docker-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -27,8 +52,11 @@ jobs:
       - name: Check the API and authenticated MCP
         run: |
           curl --fail --silent --show-error http://127.0.0.1:8000/health
-          curl --fail --silent --show-error http://127.0.0.1:8000/api/intelligence/news \
-            | jq -e '(.items | length == 7 and all(.entitlement == "simulated"))'
+          curl --fail --silent --show-error http://127.0.0.1:3000/ | grep -F 'Freedium Intelligence'
+          curl --fail --silent --show-error http://127.0.0.1:3000/api/intelligence/news \
+            | jq -e '.items | length == 7 and (map(.publisher) | unique | length == 7) and
+              all(.entitlement == "simulated" and .url == "" and (.title_zh | startswith("【模拟数据】")))'
+          test "$(curl -s -X POST -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/intelligence/wechat/test)" = 401
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8001/mcp)" = 401
           docker compose -f docker-compose.intelligence.yml exec -T mcp python - <<'PY'
           import asyncio
@@ -51,7 +79,9 @@ jobs:
                           result = await session.call_tool("get_news_by_publisher", {"publisher": "Bloomberg"})
                           assert not result.isError, result
                           items = [json.loads(block.text) for block in result.content]
-                          assert len(items) == 1 and items[0]["entitlement"] == "simulated", result
+                          assert len(items) == 1 and items[0]["publisher"] == "Bloomberg", result
+                          assert items[0]["entitlement"] == "simulated" and not items[0]["url"], result
+                          assert items[0]["title_zh"] == "【模拟数据】原油供应紧急事件情景", result
                           print("Authenticated MCP returned the Bloomberg fixture from shared SQLite.")
 
           asyncio.run(main())

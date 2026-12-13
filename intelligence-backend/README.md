@@ -1,7 +1,10 @@
 # Freedium Intelligence MVP
 
 React dashboard and FastAPI service for news metadata, Chinese summaries, and
-WeCom group bot alerts. Open the dashboard at `/?view=intelligence`.
+WeCom group bot alerts. [中文部署与验收指南](ACCEPTANCE.zh-CN.md)
+
+Compose serves the independent dashboard at `http://127.0.0.1:3000/`. The
+development website also exposes it at `/?view=intelligence`.
 
 ## Local setup
 
@@ -21,7 +24,8 @@ The seven sources are Medium, The New York Times, The Washington Post, Bloomberg
 Reuters, The Economist, and Financial Times. Demo items are fictional and have
 no article links. They never trigger automatic alerts. To collect live metadata,
 set `DEMO_MODE=false` and configure only official or explicitly authorized RSS
-or Feed URLs under `RSS_*`. The adapter reads feed metadata and links to the
+or Feed URLs under `RSS_*`. Supply final feed URLs. Redirects are not followed.
+The adapter reads feed metadata and links to the
 publisher. Follow each publisher's terms for storage, AI processing and alerts.
 
 Set `WECHAT_WEBHOOK` to the WeCom group robot webhook and set a separate
@@ -42,19 +46,21 @@ Set a distinct `MCP_BEARER_TOKEN` and start `python -m app.mcp_server`. The
 server requires a token to start. Connect a Streamable HTTP client to
 `http://127.0.0.1:8001/mcp` with `Authorization: Bearer <MCP_BEARER_TOKEN>`
 on every request. Use HTTPS for any remote connection. The MCP and API services
-read the same database. Keep both access tokens out of the React build.
+read the same database. Keep both access tokens out of the React build. This is
+a local Bearer endpoint. Web ChatGPT verification used a separate, temporary
+HTTPS service with OAuth scoped to isolated demo data.
 
 ## Docker and tests
 
-With the backend `.env` in place, run
-`docker compose -f docker-compose.intelligence.yml up --build -d`.
-The API, worker and MCP services share the SQLite volume. Build the website
-separately.
+With the backend `.env` in place and `MCP_BEARER_TOKEN` configured, run
+`docker compose -f docker-compose.intelligence.yml up --build -d --wait`.
+The API, worker and MCP services share the SQLite volume. The dashboard
+container builds the Intelligence page only and proxies API calls on the same origin.
 
-From `website` run `npm ci` and `npm run build`. Leave
-`REACT_APP_INTELLIGENCE_API` unset for the browser test. From
-`intelligence-backend`, install `requirements.txt`, `pytest`, and
-`playwright`, run `python -m playwright install chromium`, then run
-`python -m pytest -q`. Set `BROWSER_CHANNEL=msedge` to use an installed Edge
+From `website` run `npm ci`, `npm test -- --watchAll=false --runInBand` and
+`npm run build`. Leave `REACT_APP_INTELLIGENCE_API` unset for the browser test.
+From the repository root, install `-r intelligence-backend/requirements-test.txt`,
+run `python -m playwright install chromium`, then run
+`python -m pytest -q intelligence-backend/tests`. Set `BROWSER_CHANNEL=msedge` to use an installed Edge
 browser. The tests use local HTTP services, temporary SQLite databases, and
 mock RSS and WeCom endpoints.

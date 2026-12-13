@@ -1,10 +1,12 @@
 import hashlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from io import BytesIO
 
 import feedparser
 import httpx
 
 from app.config import settings
+from app.outbound import outbound_client
 
 PUBLISHERS = {
     "medium": ("Medium", "rss_medium"),
@@ -35,10 +37,11 @@ async def fetch_feed(key):
     url = feed_url(key)
     if not url:
         return []
-    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
+    async with outbound_client(timeout=15) as client:
         response = await client.get(url, headers={"User-Agent": "FreediumIntelligence/0.1"})
         response.raise_for_status()
-    parsed = feedparser.parse(response.content)
+    # A byte stream is always data; raw bytes can be treated as a local file name.
+    parsed = feedparser.parse(BytesIO(response.content))
     items = []
     for entry in parsed.entries[:30]:
         link = entry.get("link", "")
@@ -46,15 +49,17 @@ async def fetch_feed(key):
             continue
         source_id = hashlib.sha256((entry.get("id") or link).encode()).hexdigest()
         published = entry.get("published_parsed") or entry.get("updated_parsed")
-        items.append({
-            "publisher": PUBLISHERS[key][0],
-            "source_id": source_id,
-            "title": entry.get("title", "Untitled")[:1000],
-            "url": link,
-            "published_at": datetime(*published[:6], tzinfo=timezone.utc) if published else datetime.now(timezone.utc),
-            "topics": [key],
-            "entitlement": "metadata_only",
-        })
+        items.append(
+            {
+                "publisher": PUBLISHERS[key][0],
+                "source_id": source_id,
+                "title": entry.get("title", "Untitled")[:1000],
+                "url": link,
+                "published_at": datetime(*published[:6], tzinfo=UTC) if published else datetime.now(UTC),
+                "topics": [key],
+                "entitlement": "metadata_only",
+            }
+        )
     return items
 
 
@@ -68,7 +73,7 @@ async def collect_all():
                 "title_zh": f"【模拟数据】{title_zh}",
                 "summary_zh": "虚构测试情景。出版商名称仅用于验证来源筛选。",
                 "url": "",
-                "published_at": datetime.now(timezone.utc),
+                "published_at": datetime.now(UTC),
                 "topics": [key],
                 "entitlement": "simulated",
             }
@@ -78,7 +83,7 @@ async def collect_all():
     for key in PUBLISHERS:
         try:
             items.extend(await fetch_feed(key))
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
             print(f"{key} feed unavailable: {type(exc).__name__}")
     return items
 
@@ -89,8 +94,11 @@ def provider_status():
             "key": key,
             "publisher": publisher,
             "enabled": not settings.demo_mode and bool(feed_url(key)),
-            "mode": "simulated" if settings.demo_mode else
-            "configured_feed" if feed_url(key) else "manual_or_authorized_feed_required",
+            "mode": "simulated"
+            if settings.demo_mode
+            else "configured_feed"
+            if feed_url(key)
+            else "manual_or_authorized_feed_required",
         }
         for key, (publisher, _) in PUBLISHERS.items()
     ]

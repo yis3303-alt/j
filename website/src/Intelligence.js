@@ -5,6 +5,7 @@ const defaultAPI = process.env.NODE_ENV === 'development' ? 'http://127.0.0.1:80
 const API = (process.env.REACT_APP_INTELLIGENCE_API || defaultAPI).replace(/\/$/, '');
 const PATH = `${API}/api/intelligence`;
 const deliveryLabels = {pending: '等待自动重试', sending: '正在发送', sent: '已发送', failed: '发送失败'};
+const emptyFilter = {publisher: '', query: ''};
 
 async function request(path, options) {
   const response = await fetch(`${PATH}${path}`, options);
@@ -12,12 +13,11 @@ async function request(path, options) {
   return response.json();
 }
 
-export default function Intelligence() {
+export default function Intelligence({navigation}) {
   const [items, setItems] = useState([]);
   const [status, setStatus] = useState(null);
-  const [publisher, setPublisher] = useState('');
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState({query: '', revision: 0});
+  const [filter, setFilter] = useState(emptyFilter);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [token, setToken] = useState('');
@@ -26,35 +26,62 @@ export default function Intelligence() {
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
+    const title = document.title;
+    const lang = document.documentElement.lang;
+    document.title = 'Freedium Intelligence · 市场新闻';
+    document.documentElement.lang = 'zh-CN';
+    return () => {
+      document.title = title;
+      document.documentElement.lang = lang;
+    };
+  }, []);
+
+  useEffect(() => {
     const controller = new AbortController();
+    let active = true;
+    const timeout = setTimeout(() => controller.abort(), 15000);
     const params = new URLSearchParams({limit: '100'});
-    if (publisher) params.set('publisher', publisher);
+    if (filter.publisher) params.set('publisher', filter.publisher);
     if (filter.query) params.set('q', filter.query);
     const options = {signal: controller.signal};
     setLoading(true);
     setError('');
     Promise.all([request(`/news?${params}`, options), request('/status', options)])
       .then(([news, monitor]) => {
-        if (controller.signal.aborted) return;
+        if (!active) return;
+        // The API may have switched modes between these two requests.
+        const expected = monitor.demo_mode ? 'simulated' : 'metadata_only';
+        if (typeof monitor.demo_mode !== 'boolean' || !Array.isArray(monitor.providers) ||
+            !Array.isArray(news.items) || !news.items.every(item => item.entitlement === expected)) {
+          throw new Error('Invalid news response');
+        }
         setItems(news.items);
         setStatus(monitor);
       })
       .catch(() => {
-        if (!controller.signal.aborted) {
+        if (active) {
           setItems([]);
-          setError('无法读取新闻，请确认 API 已启动后重试。');
+          setStatus(null);
+          setError(controller.signal.aborted ? '读取新闻超时。' : '无法读取新闻或确认数据来源。');
+          controller.abort(); // Cancel the other request if only one failed.
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        clearTimeout(timeout);
+        if (active) setLoading(false);
       });
-    return () => controller.abort();
-  }, [publisher, filter]);
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [filter]);
 
   const deliveryId = delivery?.id;
   const deliveryState = delivery?.state;
+  const wechatConfigured = status?.wechat_configured;
   useEffect(() => {
-    if (!deliveryId || !token || !['pending', 'sending'].includes(deliveryState)) return;
+    if (!wechatConfigured || !deliveryId || !token || !['pending', 'sending'].includes(deliveryState)) return;
     const controller = new AbortController();
     const timer = setInterval(async () => {
       try {
@@ -74,7 +101,7 @@ export default function Intelligence() {
       controller.abort();
       clearInterval(timer);
     };
-  }, [deliveryId, deliveryState, token]);
+  }, [deliveryId, deliveryState, token, wechatConfigured]);
 
   async function sendTest(retry) {
     setSending(true);
@@ -98,32 +125,41 @@ export default function Intelligence() {
       <div>
         <div className="intel-kicker">FREEDIUM / INTELLIGENCE</div>
         <h1>Market Intelligence<span>.</span></h1>
-        <p>{status?.demo_mode ? '模拟模式 · 所有新闻均为虚构测试情景' : '七家出版商 · 中文新闻摘要 · 市场事件监控'}</p>
+        <p>{!status ? '数据来源待确认' : status.demo_mode
+          ? '模拟模式 · 所有新闻均为虚构测试情景'
+          : 'Feed 模式 · 仅展示新闻元数据和摘要'}</p>
       </div>
-      <a className="intel-back" href="/">← Reader</a>
+      {navigation}
     </header>
     <section className="intel-stats">
       <div><strong>{status?.providers.length ?? '—'}</strong><span>出版商</span></div>
-      <div><strong>{items.length}</strong><span>当前结果</span></div>
+      <div><strong>{loading || error ? '—' : items.length}</strong><span>当前结果</span></div>
       <div><strong>{status?.providers.filter(source => source.enabled).length ?? '—'}</strong><span>已配置 Feed</span></div>
     </section>
     <form className="intel-toolbar" onSubmit={event => {
       event.preventDefault();
-      setFilter(previous => ({query: query.trim(), revision: previous.revision + 1}));
+      setFilter({...filter, query: query.trim()});
     }}>
       <input aria-label="新闻关键词" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索新闻关键词..." />
-      <select aria-label="出版商" value={publisher} onChange={event => setPublisher(event.target.value)}>
+      <select aria-label="出版商" value={filter.publisher} onChange={event => setFilter({
+        publisher: event.target.value, query: query.trim(),
+      })}>
         <option value="">全部出版商</option>
+        {!status && filter.publisher && <option>{filter.publisher}</option>}
         {status?.providers.map(source => <option key={source.key}>{source.publisher}</option>)}
       </select>
       <button type="submit">搜索 / 刷新</button>
+      {(query || filter.query || filter.publisher) && <button type="button" className="intel-reset" onClick={() => {
+        setQuery('');
+        setFilter(emptyFilter);
+      }}>清空筛选</button>}
     </form>
     {status && <section className="provider-strip">
       {status.providers.map(source => <span key={source.key} className={source.enabled ? 'provider ready' : 'provider'}>
         {source.publisher} · {source.mode === 'simulated' ? '模拟数据' : source.enabled ? 'Feed 已配置' : '待授权或配置'}
       </span>)}
     </section>}
-    {status?.wechat_configured && <section aria-label="微信推送测试">
+    {wechatConfigured && <section aria-label="微信推送测试">
       <div className="intel-toolbar">
         <input type="password" aria-label="管理令牌" placeholder="管理令牌" autoComplete="off" value={token} onChange={event => setToken(event.target.value)} />
         <button disabled={!token || sending || awaitingRetry} onClick={() => sendTest(false)}>发送微信测试</button>
@@ -132,19 +168,22 @@ export default function Intelligence() {
       {delivery && <p role="status">{deliveryLabels[deliveryState]} · 已尝试 {delivery.attempts} 次{delivery.error && ` · ${delivery.error}`}</p>}
       {wechatError && <p role="alert" className="intel-error">{wechatError}</p>}
     </section>}
-    {error ? <div className="intel-error" role="alert">{error}</div> :
+    {error ? <div className="intel-error" role="alert">
+      {error} <button type="button" onClick={() => setFilter({...filter})}>重试查询</button>
+    </div> :
       loading ? <div className="intel-empty" role="status">正在读取新闻...</div> :
       items.length ? <section className="intel-list">
         {items.map(item => <article className="intel-card" key={item.id}>
           <div className="intel-card-top">
-            <span>{item.publisher}{item.entitlement === 'simulated' && ' · 模拟数据'}</span>
+            <span>{item.publisher} · {item.entitlement === 'simulated' ? '模拟数据' : 'Feed 元数据'}</span>
             <span className={`priority ${item.alert_level}`}>{item.alert_level}</span>
           </div>
           <h2>{item.title_zh || item.title}</h2>
           <p>{item.summary_zh || item.title}</p>
           <div className="intel-card-bottom">
             <span>{new Date(item.published_at).toLocaleString()}</span>
-            {item.url && <a href={item.url} target="_blank" rel="noreferrer">查看原文 ↗</a>}
+            {item.entitlement === 'metadata_only' && /^https?:\/\//i.test(item.url) &&
+              <a href={item.url} target="_blank" rel="noreferrer">查看原文 ↗</a>}
           </div>
         </article>)}
       </section> : <div className="intel-empty">暂无匹配新闻。</div>}
