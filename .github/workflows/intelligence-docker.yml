@@ -46,7 +46,8 @@ jobs:
       - name: Build and start services
         run: |
           cp intelligence-backend/.env.example intelligence-backend/.env
-          echo "MCP_BEARER_TOKEN=$(openssl rand -hex 32)" >> intelligence-backend/.env
+          sed -i "s/^MCP_BEARER_TOKEN=.*/MCP_BEARER_TOKEN=$(openssl rand -hex 32)/" intelligence-backend/.env
+          sed -i "s/^INTELLIGENCE_ADMIN_TOKEN=.*/INTELLIGENCE_ADMIN_TOKEN=$(openssl rand -hex 32)/" intelligence-backend/.env
           docker compose -f docker-compose.intelligence.yml up --build --detach --wait --wait-timeout 120
           docker compose -f docker-compose.intelligence.yml ps
       - name: Check the API and authenticated MCP
@@ -57,6 +58,18 @@ jobs:
             | jq -e '.items | length == 7 and (map(.publisher) | unique | length == 7) and
               all(.entitlement == "simulated" and .url == "" and (.title_zh | startswith("【模拟数据】")))'
           test "$(curl -s -X POST -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/intelligence/wechat/test)" = 401
+          docker compose -f docker-compose.intelligence.yml exec -T api python - <<'PY'
+          import os
+
+          import httpx
+
+          headers = {"Authorization": "Bearer " + os.environ["INTELLIGENCE_ADMIN_TOKEN"]}
+          with httpx.Client(base_url="http://dashboard/api/intelligence/", headers=headers) as client:
+              assert client.post("collect").raise_for_status().json() == {"discovered": 7, "inserted": 0}
+              disabled = client.post("wechat/test")
+              assert disabled.status_code == 503 and disabled.json()["detail"] == "WeChat webhook is not configured"
+              print("Dashboard proxy preserved admin authentication. No live webhook configured.")
+          PY
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8001/mcp)" = 401
           docker compose -f docker-compose.intelligence.yml exec -T mcp python - <<'PY'
           import asyncio
