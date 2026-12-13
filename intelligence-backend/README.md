@@ -22,9 +22,17 @@ development website also exposes it at `/?view=intelligence`.
 
 The seven sources are Medium, The New York Times, The Washington Post, Bloomberg,
 Reuters, The Economist, and Financial Times. Demo items are fictional and have
-no article links. They never trigger automatic alerts. To collect live metadata,
-set `DEMO_MODE=false` and configure only official or explicitly authorized RSS
-or Feed URLs under `RSS_*`. Supply final feed URLs. Redirects are not followed.
+no article links. They never trigger automatic alerts. The example includes
+six public RSS addresses. Reuters needs an authenticated URL from Reuters Connect.
+From this folder run `python -m app.feed_reader` for local status and
+`python -m app.feed_reader bloomberg --check` for a one-time feed check.
+Omit `--check` to read titles and links locally without archiving, AI or alerts.
+
+Keep `FEED_COLLECTION_SOURCES=` empty for manual reading. To collect licensed metadata,
+set it to the comma-separated source keys permitted for your enabled integrations
+and set `DEMO_MODE=false`. Existing deployments without this setting preserve
+their previous behavior. Add the empty setting before importing public presets.
+Use only official or explicitly authorized final URLs under `RSS_*`. Redirects are not followed.
 The adapter reads feed metadata and links to the
 publisher. Follow each publisher's terms for storage, AI processing and alerts.
 

@@ -134,7 +134,8 @@ export default function Intelligence({navigation}) {
     <section className="intel-stats">
       <div><strong>{status?.providers.length ?? '—'}</strong><span>出版商</span></div>
       <div><strong>{loading || error ? '—' : items.length}</strong><span>当前结果</span></div>
-      <div><strong>{status?.providers.filter(source => source.enabled).length ?? '—'}</strong><span>已配置 Feed</span></div>
+      <div><strong>{status?.providers.filter(source => source.configured ?? source.enabled).length ?? '—'}</strong>
+        <span>已配置 Feed · 自动采集 {status?.providers.filter(source => source.enabled).length ?? '—'}</span></div>
     </section>
     <form className="intel-toolbar" onSubmit={event => {
       event.preventDefault();
@@ -156,7 +157,7 @@ export default function Intelligence({navigation}) {
     </form>
     {status && <section className="provider-strip">
       {status.providers.map(source => <span key={source.key} className={source.enabled ? 'provider ready' : 'provider'}>
-        {source.publisher} · {source.mode === 'simulated' ? '模拟数据' : source.enabled ? 'Feed 已配置' : '待授权或配置'}
+        {source.publisher} · {source.enabled ? '自动采集' : source.configured ? 'RSS 仅手动' : '待授权或配置'}
       </span>)}
     </section>}
     {wechatConfigured && <section aria-label="微信推送测试">

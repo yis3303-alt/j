@@ -15,7 +15,7 @@ function serve(items = [sample], demo = true) {
     ok: true,
     json: async () => url.endsWith('/status') ? {
       demo_mode: demo,
-      providers: [{key: 'bloomberg', publisher: 'Bloomberg', enabled: !demo,
+      providers: [{key: 'bloomberg', publisher: 'Bloomberg', configured: true, enabled: !demo,
         mode: demo ? 'simulated' : 'configured_feed'}],
     } : {items},
   }));
@@ -50,6 +50,9 @@ test('Intelligence skips Reader effects and never links a simulated story', asyn
   expect(global.fetch).toHaveBeenCalledTimes(2);
   expect(global.fetch.mock.calls.every(([url]) => url.includes('/api/intelligence/'))).toBe(true);
   expect(article().textContent).toContain('Bloomberg · 模拟数据');
+  expect(find('.provider').textContent).toBe('Bloomberg · RSS 仅手动');
+  expect(find('.intel-stats div:last-child strong').textContent).toBe('1');
+  expect(find('.intel-stats').textContent).toContain('自动采集 0');
   expect(find('article a')).toBeNull();
 });
 
@@ -59,6 +62,7 @@ test('Feed metadata links to the publisher and hides non-HTTP links', async () =
   serve([metadata, {...metadata, id: 3, url: 'file:///example'}], false);
   await renderDashboard();
   expect(article().textContent).toContain('Bloomberg · Feed 元数据');
+  expect(find('.provider').textContent).toBe('Bloomberg · 自动采集');
   expect(container.querySelectorAll('article a')).toHaveLength(1);
   expect(find('article a').href).toBe(metadata.url);
 });

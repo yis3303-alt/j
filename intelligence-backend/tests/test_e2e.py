@@ -242,7 +242,7 @@ def test_demo_mcp_matches_api_for_all_publishers(tmp_path, services):
 def test_configured_feed_to_alert_and_authenticated_mcp(tmp_path, services):
     upstream, upstream_url, env = services
     upstream.accept = True
-    env.update(DEMO_MODE="false", RSS_BLOOMBERG=f"{upstream_url}/feed")
+    env.update(DEMO_MODE="false", RSS_BLOOMBERG=f"{upstream_url}/feed", FEED_COLLECTION_SOURCES="bloomberg")
     api_port, mcp_port = free_port(), free_port()
     with (
         run_service(tmp_path, "uvicorn", api_port, APP="app.main:app", **env),

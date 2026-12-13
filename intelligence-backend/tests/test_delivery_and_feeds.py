@@ -155,6 +155,7 @@ def test_expired_final_attempt_is_recovered_only_in_the_correct_mode(sessions, m
 def test_collect_uses_only_configured_urls_and_keeps_secrets_out_of_logs(monkeypatch, caplog):
     caplog.set_level(logging.INFO)
     monkeypatch.setattr(settings, "demo_mode", False)
+    monkeypatch.setattr(settings, "feed_collection_sources", "medium,nyt,bloomberg")
     for _, field in providers.PUBLISHERS.values():
         monkeypatch.setattr(settings, field, "")
     monkeypatch.setattr(settings, "rss_medium", "https://feed.test:bad/feed")

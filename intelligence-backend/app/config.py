@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     poll_interval_seconds: int = 300
     demo_mode: bool = True
+    # A missing setting preserves existing installations with operator-supplied feeds.
+    # In new configurations an explicitly empty list means manual reading only.
+    feed_collection_sources: str | None = None
     rss_medium: str = ""
     rss_nyt: str = ""
     rss_washington_post: str = ""

@@ -28,13 +28,13 @@ docker compose -f docker-compose.intelligence.yml ps
 
 | 验收项 | 操作 | 预期结果 |
 | --- | --- | --- |
-| 数据来源 | 打开面板，查看来源与条目 | 7 家、7 条、0 个启用的 Feed，全部标明模拟数据 |
+| 数据来源 | 按新版示例配置打开面板，查看来源与条目 | 7 家、7 条模拟新闻，6 个已配置 Feed，自动采集 0 个 |
 | 筛选 | 选择 Bloomberg，搜索“原油” | 1 条《【模拟数据】原油供应紧急事件情景》，无原文链接 |
 | 空结果与恢复 | 输入不存在的关键词，再清空筛选 | 先显示空结果，随后恢复 7 条 |
 | 接口 | 查看 [Bloomberg API](http://127.0.0.1:8000/api/intelligence/news?publisher=Bloomberg&limit=1) | `publisher=Bloomberg`、`entitlement=simulated`、`url=""` |
 | MCP 匿名访问 | 执行 `curl.exe -i http://127.0.0.1:8001/mcp` | HTTP 401 |
 | MCP 已授权访问 | 在支持 Streamable HTTP 的客户端设置下方地址和请求头，用出版商工具查询 | 与上方 API 返回同一条记录 |
-| 微信失败恢复 | 运行第 4 节的模拟测试 | 首次失败后等待 5 秒、30 秒各重试一次，耗尽后手动重试成功 |
+| 微信失败恢复 | 运行第 5 节的模拟测试 | 首次失败后等待 5 秒、30 秒各重试一次，耗尽后手动重试成功 |
 
 MCP 地址为 `http://127.0.0.1:8001/mcp`。客户端每次请求都要发送 `Authorization: Bearer <MCP_BEARER_TOKEN>`。五个工具均为只读。
 
@@ -46,7 +46,39 @@ MCP 地址为 `http://127.0.0.1:8001/mcp`。客户端每次请求都要发送 `A
 | `get_breaking_news` | 先筛选影响分至少 60 的新闻，再取最新 200 条 |
 | `get_monitor_status` | 查看演示模式、来源状态和当前新闻数量 |
 
-## 3. 真实配置与边界
+## 3. 实际新闻订阅
+
+已于 2026-12-13 逐一检查以下六个官方域名的公开直链。它们均返回 HTTP 200 和 RSS 2.0。条目数会随出版商更新而变化。Medium 是社区主题流，作者各自发布内容。
+
+| 来源 | 本机配置 | 订阅地址或交付方式 |
+| --- | --- | --- |
+| Medium | `RSS_MEDIUM` | [Finance](https://medium.com/feed/tag/finance) |
+| The New York Times | `RSS_NYT` | [Business](https://rss.nytimes.com/services/xml/rss/nyt/Business.xml) |
+| The Washington Post | `RSS_WASHINGTON_POST` | [Business](https://www.washingtonpost.com/arcio/rss/category/business/) |
+| Bloomberg | `RSS_BLOOMBERG` | [Markets](https://www.bloomberg.com/feeds/markets/news.rss) |
+| Reuters | `RSS_REUTERS` | [Reuters Connect 认证订阅说明](https://liaison.thomsonreuters.com/page/rss-feeds-tech-notes)，需账户专属 RSS 地址 |
+| The Economist | `RSS_ECONOMIST` | [Finance & economics](https://www.economist.com/finance-and-economics/rss.xml) |
+| Financial Times | `RSS_FT` | [Markets](https://www.ft.com/markets?format=rss) |
+
+在 `intelligence-backend` 目录使用已安装依赖的 Python。第一条命令列出配置状态，不显示地址。第二条仅检查格式和数量。第三条在本机终端显示三条标题和原文链接。手动读取只请求指定 Feed，既不跟随原文链接，也不写数据库、触发模型处理或发送微信。面板与 MCP 的模拟数据仍独立。
+
+```powershell
+python -m app.feed_reader
+python -m app.feed_reader bloomberg --check
+python -m app.feed_reader bloomberg --limit 3
+```
+
+在本机 `.env` 中填写路透签发的地址，保留其中的鉴权参数。不要把含密钥的地址写进示例、截图或共享订阅文件。若供应商要求单独的请求头，当前仅支持 URL 的读取器还需要相应的认证适配。
+
+### 启用后台采集前
+
+公开 RSS 可读并不代表拥有自动入库、翻译、AI 处理或群发许可。请核对对应的许可，例如[华盛顿邮报 RSS 条款](https://www.washingtonpost.com/discussions/2021/01/01/rss-terms-service/)、[经济学人使用条款](https://www.economistgroup.com/terms-of-use)和[金融时报再版条款](https://legal.ft.com/wp-content/uploads/2022/07/Republishing-Terms-26-Aug-2022.pdf#page=9)。
+
+新版示例包含 `FEED_COLLECTION_SOURCES=`。留空时，即使关闭模拟模式，也不会定时采集或通过管理接口导入这些地址。获得许可后，按范围填写逗号分隔的来源标识，随后设置 `DEMO_MODE=false`。标识可选 `medium`、`nyt`、`washington_post`、`bloomberg`、`reuters`、`economist`、`ft`。只有列出的且已配置地址的来源才会被采集。旧部署若完全没有该变量，会延续原先的行为，迁移时请先添加空值，再增加公开地址。
+
+开启采集会写入共享数据库，API 与 MCP 能查询这些数据。已配置的模型和群机器人对所有获准采集的来源生效。若许可不涵盖这些用途，请保持相关集成关闭。该设置不会清除旧数据或已有的待推送队列。
+
+## 4. 真实配置与边界
 
 - **ChatGPT 网页版**。本次[临时验证任务](https://github.com/yis3303-alt/j/actions/runs/49054652530)通过一次性 OAuth 授权，仅允许读取隔离的模拟库。该入口已关闭。长期使用需部署稳定的 HTTPS MCP 地址及适用的认证服务，再在目标工作区关联。不要复用临时域名或把本机 Bearer 令牌写入 URL。
 - **企业微信**。如需主动发送真实测试消息，在后端配置 `WECHAT_WEBHOOK` 和独立的 `INTELLIGENCE_ADMIN_TOKEN`。只在可信的本机面板输入管理令牌。模拟模式允许主动发送标有“测试”的消息，自动预警与手动重试均跳过真实新闻队列。超时可能发生在对方已收件之后，手动重试前先核对群消息。
@@ -54,7 +86,7 @@ MCP 地址为 `http://127.0.0.1:8001/mcp`。客户端每次请求都要发送 `A
 - **可选摘要**。只有在许可允许将新闻标题发送给模型时才配置 `OPENAI_API_KEY`。模拟样本始终使用固定中文标题和摘要。
 - **配置保护**。修改配置后重新执行 `docker compose -f docker-compose.intelligence.yml up -d --wait`。请勿提交真实 `.env`、Webhook、令牌、临时授权文件或数据库。API 的新闻与状态读取接口没有身份认证，请保持本机访问或使用受保护的反向代理。
 
-## 4. 重跑与停止
+## 5. 重跑与停止
 
 在 Python 3.12 虚拟环境和 Node.js 22 下，从仓库根目录运行。测试只使用临时 SQLite 数据库、本机测试 Feed 与模拟群机器人。运行前请清除构建环境的 `REACT_APP_INTELLIGENCE_API` 覆盖项。
 

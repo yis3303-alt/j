@@ -30,18 +30,43 @@ DEMO_HEADLINES = {
 
 
 def feed_url(key):
-    return getattr(settings, PUBLISHERS[key][1])
+    return getattr(settings, PUBLISHERS[key][1]).strip()
+
+
+def collection_enabled(key):
+    if settings.demo_mode or not feed_url(key):
+        return False
+    allowed = settings.feed_collection_sources
+    return allowed is None or key in {name.strip().lower() for name in allowed.split(",")}
+
+
+async def read_feed(key):
+    """Read one operator-configured XML feed. Never follow article links or redirects."""
+    url = feed_url(key)
+    if not url:
+        raise ValueError("No feed configured")
+    async with (
+        outbound_client(timeout=15) as client,
+        client.stream("GET", url, headers={"User-Agent": "FreediumIntelligence/0.1"}) as response,
+    ):
+        response.raise_for_status()
+        data = BytesIO()
+        async for block in response.aiter_bytes(32768):
+            if data.tell() + len(block) > 8 * 1024 * 1024:
+                raise ValueError("Feed too large")
+            data.write(block)
+    # A byte stream is always data; raw bytes can be treated as a local file name.
+    data.seek(0)
+    parsed = feedparser.parse(data)
+    if not parsed.version.startswith(("rss", "atom")):
+        raise ValueError("Expected an RSS or Atom document")
+    return parsed
 
 
 async def fetch_feed(key):
-    url = feed_url(key)
-    if not url:
+    if not collection_enabled(key):
         return []
-    async with outbound_client(timeout=15) as client:
-        response = await client.get(url, headers={"User-Agent": "FreediumIntelligence/0.1"})
-        response.raise_for_status()
-    # A byte stream is always data; raw bytes can be treated as a local file name.
-    parsed = feedparser.parse(BytesIO(response.content))
+    parsed = await read_feed(key)
     items = []
     for entry in parsed.entries[:30]:
         link = entry.get("link", "")
@@ -89,16 +114,25 @@ async def collect_all():
 
 
 def provider_status():
-    return [
-        {
-            "key": key,
-            "publisher": publisher,
-            "enabled": not settings.demo_mode and bool(feed_url(key)),
-            "mode": "simulated"
-            if settings.demo_mode
-            else "configured_feed"
-            if feed_url(key)
-            else "manual_or_authorized_feed_required",
-        }
-        for key, (publisher, _) in PUBLISHERS.items()
-    ]
+    sources = []
+    for key, (publisher, _) in PUBLISHERS.items():
+        configured = bool(feed_url(key))
+        enabled = collection_enabled(key)
+        if settings.demo_mode:
+            mode = "simulated"
+        elif enabled:
+            mode = "configured_feed"
+        elif configured:
+            mode = "reader_only"
+        else:
+            mode = "manual_or_authorized_feed_required"
+        sources.append(
+            {
+                "key": key,
+                "publisher": publisher,
+                "configured": configured,
+                "enabled": enabled,
+                "mode": mode,
+            }
+        )
+    return sources
